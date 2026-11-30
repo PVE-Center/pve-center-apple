@@ -419,7 +419,11 @@ public struct GuestDetailView: View {
         let ip = (detail?.config.primaryIp ?? "").split(separator: "/").first.map(String.init)?.lowercased() ?? ""
         let name = displayName.lowercased()
         let hosted = viewModel.categories.flatMap(\.services).filter { service in
-            [service.url, service.pingUrl ?? ""].contains { raw in
+            if let linked = service.guestVmid, linked > 0, linked == route.vmid,
+               (service.guestType ?? "lxc") == route.type.rawValue {
+                return true
+            }
+            return [service.url, service.pingUrl ?? ""].contains { raw in
                 guard let host = URL(string: raw.contains("://") ? raw : "http://\(raw)")?.host?.lowercased(), !host.isEmpty else {
                     return false
                 }

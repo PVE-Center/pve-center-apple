@@ -1364,7 +1364,10 @@ public actor DemoDataStore {
                     statusCode: current.statusCode,
                     protocolType: current.protocolType,
                     metrics: current.metrics,
-                    isCustom: current.isCustom
+                    isCustom: current.isCustom,
+                    guestVmid: payload.guestVmid.map { $0 > 0 ? $0 : nil } ?? current.guestVmid,
+                    guestType: payload.guestVmid.map { $0 > 0 ? (payload.guestType ?? "lxc") : nil } ?? current.guestType,
+                    guestNode: payload.guestVmid.map { $0 > 0 ? (payload.guestNode ?? "") : nil } ?? current.guestNode
                 )
                 let targetCat = payload.category?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let destCatName = (targetCat?.isEmpty == false) ? targetCat! : cats[catIdx].name
@@ -1790,6 +1793,11 @@ public actor DemoDataStore {
         created.latencyMs = created.latencyMs ?? 9
         created.message = created.message ?? "Service ajouté (Mode Démo)"
         created.lastCheckAt = ISO8601DateFormatter().string(from: Date())
+        if (created.guestVmid ?? 0) <= 0 {
+            created.guestVmid = nil
+            created.guestType = nil
+            created.guestNode = nil
+        }
         customServices.append(created)
         return created
     }
@@ -1803,6 +1811,11 @@ public actor DemoDataStore {
         updated.status = updated.status ?? customServices[idx].status
         updated.online = updated.online ?? customServices[idx].online
         updated.latencyMs = updated.latencyMs ?? customServices[idx].latencyMs
+        if (updated.guestVmid ?? 0) <= 0 {
+            updated.guestVmid = nil
+            updated.guestType = nil
+            updated.guestNode = nil
+        }
         customServices[idx] = updated
         return updated
     }
