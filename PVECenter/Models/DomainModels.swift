@@ -29,8 +29,8 @@ public enum AppTab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .overview: "Poste"
-        case .proxmox: "Machines"
+        case .overview: "Accueil"
+        case .proxmox: "Invités"
         case .storage: "Stockage"
         case .services: "Services"
         case .operations: "Activité"
@@ -64,8 +64,9 @@ public enum AppTab: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// 5 onglets maximum en largeur compacte iPhone pour éviter le repli "Plus" (`tab-bars.md`).
+    /// iPhone : 4 onglets visibles dans la barre Liquid Glass, le reste dans « Plus ».
     public static var compactTabs: [AppTab] {
-        [.overview, .proxmox, .storage, .operations, .users]
+        [.overview, .proxmox, .services, .operations, .storage, .users]
     }
 }
 

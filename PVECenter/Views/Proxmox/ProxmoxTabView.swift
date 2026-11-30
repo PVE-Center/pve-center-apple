@@ -122,6 +122,9 @@ public struct ProxmoxTabView: View {
         .refreshable {
             await viewModel.refreshAll(silent: false)
         }
+        .navigationDestination(for: GuestRoute.self) { route in
+            GuestDetailView(viewModel: viewModel, route: route)
+        }
         #endif
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: filter)
@@ -455,6 +458,20 @@ public struct ProxmoxTabView: View {
                         }
                     }
                 }
+
+                #if !os(tvOS)
+                NavigationLink(value: GuestRoute(resource: res)) {
+                    HStack(spacing: 6) {
+                        Text("Fiche détaillée")
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(teal)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                #endif
 
                 actionBar(for: res)
             }

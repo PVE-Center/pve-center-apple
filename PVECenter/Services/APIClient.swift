@@ -731,6 +731,95 @@ public actor APIClient {
         )
     }
 
+    // MARK: - Historique RRD, fiche invité & snapshots
+
+    private func pathWithQuery(_ basePath: String, items: [String: String?]) -> String {
+        var components = URLComponents()
+        components.path = basePath
+        let queryItems = items
+            .sorted { $0.key < $1.key }
+            .compactMap { key, value -> URLQueryItem? in
+                guard let value, !value.isEmpty else { return nil }
+                return URLQueryItem(name: key, value: value)
+            }
+        components.queryItems = queryItems.isEmpty ? nil : queryItems
+        return components.string ?? basePath
+    }
+
+    public func fetchNodeRRD(
+        baseURL: String,
+        demoMode: Bool,
+        node: String?,
+        timeframe: RRDTimeframe
+    ) async throws -> NodeRRDResponse {
+        let targetNode = normalizedNodeParam(node) ?? "*"
+        if demoMode {
+            return await demoStore.nodeRRD(node: targetNode, timeframe: timeframe)
+        }
+        let path = pathWithQuery("/api/pve/rrd", items: ["node": targetNode, "timeframe": timeframe.rawValue])
+        return try await send(path: path, baseURL: baseURL)
+    }
+
+    public func fetchGuestDetail(
+        baseURL: String,
+        demoMode: Bool,
+        type: PveResourceType,
+        vmid: Int,
+        node: String?,
+        timeframe: RRDTimeframe
+    ) async throws -> GuestDetail {
+        let targetNode = normalizedNodeParam(node)
+        if demoMode {
+            return try await demoStore.guestDetail(type: type, vmid: vmid, node: targetNode, timeframe: timeframe)
+        }
+        let path = pathWithQuery(
+            "/api/pve/\(type.rawValue)/\(vmid)/detail",
+            items: ["node": targetNode, "timeframe": timeframe.rawValue]
+        )
+        return try await send(path: path, baseURL: baseURL)
+    }
+
+    public func createSnapshot(
+        baseURL: String,
+        demoMode: Bool,
+        type: PveResourceType,
+        vmid: Int,
+        node: String?,
+        request: SnapshotCreateRequest
+    ) async throws {
+        let targetNode = normalizedNodeParam(node)
+        if demoMode {
+            try await demoStore.createSnapshot(type: type, vmid: vmid, node: targetNode, request: request)
+            return
+        }
+        let path = pathWithNodeQuery("/api/pve/\(type.rawValue)/\(vmid)/snapshots", node: targetNode)
+        let _: SnapshotActionResponse = try await send(path: path, method: "POST", body: request, baseURL: baseURL)
+    }
+
+    public func rollbackSnapshot(
+        baseURL: String,
+        demoMode: Bool,
+        type: PveResourceType,
+        vmid: Int,
+        node: String?,
+        name: String
+    ) async throws {
+        let targetNode = normalizedNodeParam(node)
+        if demoMode {
+            try await demoStore.rollbackSnapshot(type: type, vmid: vmid, node: targetNode, name: name)
+            return
+        }
+        guard SnapshotCreateRequest.isValidName(name) else {
+            throw APIError.serverError(statusCode: 400, detail: "Nom de snapshot invalide.")
+        }
+        // Nom validé (lettres, chiffres, - et _) : aucun encodage nécessaire, URLComponents s'en charge.
+        let path = pathWithNodeQuery(
+            "/api/pve/\(type.rawValue)/\(vmid)/snapshots/\(name)/rollback",
+            node: targetNode
+        )
+        let _: SnapshotActionResponse = try await send(path: path, method: "POST", baseURL: baseURL)
+    }
+
     public func decideSeerrRequest(
         baseURL: String,
         demoMode: Bool,

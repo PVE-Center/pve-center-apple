@@ -28,6 +28,7 @@ public actor DemoDataStore {
     private var activeUpdateJob: UpdateJob?
     private var recentUpdateJobs: [UpdateJob] = []
     private var updateJobStepCursor: Int = 0
+    private var demoSnapshots: [String: [GuestSnapshot]] = [:]
     private var updatesLastCheckedAt: String = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-120))
 
     public init() {
@@ -887,6 +888,335 @@ public actor DemoDataStore {
                 starttime: now,
                 endtime: now + 1,
                 durationSec: 1
+            ),
+            at: 0
+        )
+    }
+
+    // MARK: - Historique RRD, fiche invité & snapshots (Mode Démo)
+
+    private static func demoRRDLayout(_ timeframe: RRDTimeframe) -> (count: Int, step: Int) {
+        switch timeframe {
+        case .hour: (70, 60)
+        case .day: (70, 1260)
+        case .week: (84, 7200)
+        case .month: (90, 28800)
+        case .year: (73, 432_000)
+        }
+    }
+
+    private static func seed(_ text: String) -> Double {
+        var hash: UInt32 = 2_166_136_261
+        for byte in text.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16_777_619
+        }
+        return Double(hash) / Double(UInt32.max)
+    }
+
+    private static func wave(_ i: Int, _ seed: Double) -> Double {
+        let x = Double(i)
+        return 0.55 * sin(x / 4.3 + seed * 6.28)
+            + 0.3 * sin(x / 1.7 + seed * 12.1)
+            + 0.15 * sin(x * 1.9 + seed * 3.3)
+    }
+
+    private static func demoSeries(
+        key: String,
+        timeframe: RRDTimeframe,
+        cpu: Double,
+        memUsed: Int64,
+        memTotal: Int64,
+        net: Double,
+        disk: Double,
+        restartRatio: Double?
+    ) -> [RRDPoint] {
+        let layout = demoRRDLayout(timeframe)
+        let seed = seed(key)
+        let now = Int(Date().timeIntervalSince1970) / layout.step * layout.step
+        let restartIdx = restartRatio.map { Int(($0 * Double(layout.count - 1)).rounded()) } ?? -1
+        return (0..<layout.count).map { i in
+            let daytime = max(0, sin(Double(i) / Double(layout.count) * .pi)) * 0.6
+            let w = wave(i, seed)
+            let justRestarted = restartIdx >= 0 && i >= restartIdx && i < restartIdx + 3
+            let cpuValue = (justRestarted && i == restartIdx) ? cpu * 0.1 : max(0.3, cpu * (0.75 + 0.35 * w + daytime))
+            let memValue = justRestarted
+                ? Double(memUsed) * (0.45 + 0.15 * Double(i - restartIdx))
+                : Double(memUsed) * (0.94 + 0.05 * w)
+            let netValue = max(0, net * (0.6 + 0.5 * w + daytime))
+            let diskValue = max(0, disk * (0.55 + 0.6 * wave(i + 7, seed) + daytime))
+            return RRDPoint(
+                t: now - (layout.count - 1 - i) * layout.step,
+                cpuPct: (min(100, cpuValue) * 100).rounded() / 100,
+                memUsedBytes: Int64(memValue),
+                memTotalBytes: memTotal,
+                memPct: memTotal > 0 ? (memValue / Double(memTotal) * 1000).rounded() / 10 : nil,
+                netinBps: netValue.rounded(),
+                netoutBps: (netValue * 0.28).rounded(),
+                diskreadBps: diskValue.rounded(),
+                diskwriteBps: (diskValue * 0.35).rounded()
+            )
+        }
+    }
+
+    public func nodeRRD(node: String?, timeframe: RRDTimeframe) -> NodeRRDResponse {
+        let overview = pveOverview(node: nil)
+        let clusterNodes = (overview.clusterNodes ?? []).filter(\.online)
+        let requested = node?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "*"
+        let targets: [ClusterNode]
+        if requested.isEmpty || requested == "*" || requested.lowercased() == "all" {
+            targets = clusterNodes
+        } else {
+            targets = clusterNodes.filter { $0.name == requested }
+        }
+        let used = targets.isEmpty ? Array(clusterNodes.prefix(1)) : targets
+        let series = used.map { n in
+            Self.demoSeries(
+                key: "node:\(n.name)",
+                timeframe: timeframe,
+                cpu: max(n.cpuPct, 12),
+                memUsed: n.memUsedBytes,
+                memTotal: n.memTotalBytes,
+                net: 9 * 1024 * 1024,
+                disk: 14 * 1024 * 1024,
+                restartRatio: nil
+            )
+        }
+        guard let first = series.first else {
+            return NodeRRDResponse(node: requested, nodes: [], timeframe: timeframe, points: [])
+        }
+        let merged: [RRDPoint] = first.indices.map { idx in
+            let group = series.map { $0[idx] }
+            let cpus = group.compactMap(\.cpuPct)
+            let memUsed = group.compactMap(\.memUsedBytes).reduce(0, +)
+            let memTotal = group.compactMap(\.memTotalBytes).reduce(0, +)
+            return RRDPoint(
+                t: first[idx].t,
+                cpuPct: cpus.isEmpty ? nil : cpus.reduce(0, +) / Double(cpus.count),
+                memUsedBytes: memUsed,
+                memTotalBytes: memTotal,
+                memPct: memTotal > 0 ? (Double(memUsed) / Double(memTotal) * 1000).rounded() / 10 : nil,
+                netinBps: group.compactMap(\.netinBps).reduce(0, +),
+                netoutBps: group.compactMap(\.netoutBps).reduce(0, +),
+                diskreadBps: group.compactMap(\.diskreadBps).reduce(0, +),
+                diskwriteBps: group.compactMap(\.diskwriteBps).reduce(0, +)
+            )
+        }
+        return NodeRRDResponse(node: requested, nodes: used.map(\.name), timeframe: timeframe, points: merged)
+    }
+
+    private func demoGuestIndex(type: PveResourceType, vmid: Int, node: String?) -> Int? {
+        if let node, !node.isEmpty,
+           let idx = resources.firstIndex(where: { $0.vmid == vmid && $0.type == type && ($0.node ?? "pve-node-01") == node }) {
+            return idx
+        }
+        return resources.firstIndex(where: { $0.vmid == vmid && $0.type == type })
+    }
+
+    private func snapshots(forKey key: String) -> [GuestSnapshot] {
+        if let existing = demoSnapshots[key] { return existing }
+        let now = Int(Date().timeIntervalSince1970)
+        let initial = [
+            GuestSnapshot(name: "avant-maj", description: "Avant mise à jour apt", snaptime: now - 2 * 86_400, vmstate: false, parent: "initial"),
+            GuestSnapshot(name: "initial", description: "Création", snaptime: now - 58 * 86_400, vmstate: false, parent: ""),
+        ]
+        demoSnapshots[key] = initial
+        return initial
+    }
+
+    public func guestDetail(type: PveResourceType, vmid: Int, node: String?, timeframe: RRDTimeframe) throws -> GuestDetail {
+        guard let idx = demoGuestIndex(type: type, vmid: vmid, node: node) else {
+            throw APIError.serverError(statusCode: 404, detail: "Invité \(type.rawValue)/\(vmid) introuvable.")
+        }
+        let res = resources[idx]
+        let now = Int(Date().timeIntervalSince1970)
+        let running = res.isRunning
+        let isMedia = res.tags.contains("media")
+        let hasGPU = res.tags.contains("gpu")
+        let guestNode = res.node ?? "pve-node-01"
+        let memMB = max(512, Int(res.memTotalBytes / 1_048_576))
+        let diskGB = max(4, Int(res.diskTotalBytes / gb))
+        let ip = "192.168.1.\(100 + res.vmid % 150)/24"
+        let restartRatio = 0.37
+
+        let points: [RRDPoint] = running
+            ? Self.demoSeries(
+                key: "guest:\(type.rawValue):\(vmid)",
+                timeframe: timeframe,
+                cpu: max(1.5, res.cpuPct),
+                memUsed: res.memUsedBytes > 0 ? res.memUsedBytes : res.memTotalBytes * 4 / 10,
+                memTotal: res.memTotalBytes,
+                net: (isMedia ? 14 : 2) * 1024 * 1024,
+                disk: (isMedia ? 30 : 4) * 1024 * 1024,
+                restartRatio: restartRatio
+            )
+            : []
+        let restartTime = points.isEmpty
+            ? now - 3600
+            : points[Int((restartRatio * Double(points.count - 1)).rounded())].t
+
+        let backups: [GuestBackup] = running
+            ? (0..<7).map { day in
+                GuestBackup(
+                    volid: "backup-nas:backup/vzdump-\(type.rawValue)-\(vmid)-\(day).tar.zst",
+                    storage: "backup-nas",
+                    ctime: now - day * 86_400 - 6 * 3600,
+                    sizeBytes: Int64(Double(isMedia ? 24.6 : 3.2) * Double(gb) * (1 - Double(day) * 0.01)),
+                    notes: day == 0 ? "Sauvegarde nocturne" : "",
+                    protected: day == 6,
+                    verified: day < 5
+                )
+            }
+            : []
+
+        let related: [GuestTask] = pveTasks
+            .filter { $0.vmid == "\(vmid)" }
+            .map {
+                GuestTask(upid: $0.upid, type: $0.type, status: $0.status, user: $0.user,
+                          starttime: $0.starttime, endtime: $0.endtime, durationSec: $0.durationSec)
+            }
+        var tasks = related
+        if running {
+            let prefix = type == .lxc ? "vz" : "qm"
+            tasks.append(GuestTask(upid: "demo-reboot-\(vmid)", type: "\(prefix)reboot", status: "OK", user: "admin@pve",
+                                   starttime: restartTime, endtime: restartTime + 8, durationSec: 8))
+            if !related.contains(where: { $0.type == "vzdump" }) {
+                tasks.append(GuestTask(upid: "demo-dump-\(vmid)", type: "vzdump", status: "OK", user: "root@pam",
+                                       starttime: now - 6 * 3600, endtime: now - 6 * 3600 + 400, durationSec: 400))
+            }
+            tasks.append(GuestTask(upid: "demo-apt-\(vmid)", type: "aptupdate", status: "OK", user: "root@pam",
+                                   starttime: now - 30 * 3600, endtime: now - 30 * 3600 + 72, durationSec: 72))
+        }
+        tasks.sort { $0.starttime > $1.starttime }
+
+        let memoryLabel = (memMB % 1024 == 0 ? "\(memMB / 1024) Go" : "\(memMB) Mo") + (type == .lxc ? " · swap 512 Mo" : "")
+        var summary: [GuestSummaryRow] = [
+            GuestSummaryRow(label: "Processeur", value: "\(res.cpus) cœur\(res.cpus > 1 ? "s" : "")"),
+            GuestSummaryRow(label: "Mémoire", value: memoryLabel),
+            GuestSummaryRow(label: "Disque racine", value: "\(diskGB) Go · local-lvm"),
+        ]
+        if isMedia { summary.append(GuestSummaryRow(label: "Montage", value: "/mnt/pool → /media", mono: true)) }
+        summary.append(GuestSummaryRow(label: "Adresse IP", value: ip, mono: true))
+        summary.append(GuestSummaryRow(label: "Réseau", value: "vmbr0 · VLAN 20"))
+        summary.append(GuestSummaryRow(label: "Système", value: type == .lxc ? "Debian" : "Linux"))
+        if hasGPU { summary.append(GuestSummaryRow(label: "Périphériques", value: "1 en passthrough")) }
+        summary.append(GuestSummaryRow(label: "Démarrage auto", value: "Oui · ordre 3"))
+        summary.append(GuestSummaryRow(label: "Protection", value: res.isSelf ? "Activée" : "Désactivée"))
+
+        let snapKey = "\(type.rawValue):\(vmid)"
+        let consoleKind = type == .lxc ? "lxc&xtermjs=1" : "kvm&novnc=1"
+        let host = setupEnv.pveHost.isEmpty ? "https://192.168.1.10:8006" : setupEnv.pveHost
+        let encodedName = res.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? res.name
+
+        return GuestDetail(
+            vmid: vmid,
+            type: type,
+            node: guestNode,
+            name: res.name,
+            status: res.status,
+            cpuPct: res.cpuPct,
+            cpus: res.cpus,
+            memUsedBytes: res.memUsedBytes,
+            memTotalBytes: res.memTotalBytes,
+            memPct: res.memPct,
+            diskUsedBytes: res.diskUsedBytes,
+            diskTotalBytes: res.diskTotalBytes,
+            netinBytes: running ? 812 * gb : 0,
+            netoutBytes: running ? 96 * gb : 0,
+            uptimeSeconds: res.uptimeSeconds,
+            uptimeHuman: res.uptimeHuman,
+            tags: res.tags,
+            isSelf: res.isSelf,
+            config: GuestConfigSummary(
+                osType: type == .lxc ? "debian" : "l26",
+                osLabel: type == .lxc ? "Debian" : "Linux",
+                cores: res.cpus,
+                memoryMb: memMB,
+                swapMb: type == .lxc ? 512 : 0,
+                rootStorage: "local-lvm",
+                rootSize: "\(diskGB)G",
+                mounts: isMedia ? ["/mnt/pool → /media"] : [],
+                networks: [GuestNetwork(name: "eth0", bridge: "vmbr0", vlan: "20", ip: ip, firewall: "1")],
+                primaryIp: ip,
+                devices: hasGPU ? ["/dev/dri/renderD128"] : [],
+                onboot: true,
+                startupOrder: "3",
+                protection: res.isSelf,
+                description: isMedia ? "Jellyfin, Jellyseerr et Stremio. iGPU Intel pour le transcodage." : "",
+                summary: summary
+            ),
+            rrd: GuestRRD(timeframe: timeframe, points: points),
+            snapshots: snapshots(forKey: snapKey).sorted { ($0.snaptime ?? 0) > ($1.snaptime ?? 0) },
+            backups: backups,
+            backupStorages: ["backup-nas"],
+            tasks: Array(tasks.prefix(12)),
+            consoleUrl: "\(host)/?console=\(consoleKind)&vmid=\(vmid)&vmname=\(encodedName)&node=\(guestNode)"
+        )
+    }
+
+    public func createSnapshot(type: PveResourceType, vmid: Int, node: String?, request: SnapshotCreateRequest) throws {
+        guard let idx = demoGuestIndex(type: type, vmid: vmid, node: node) else {
+            throw APIError.serverError(statusCode: 404, detail: "Invité introuvable en mode démo.")
+        }
+        guard SnapshotCreateRequest.isValidName(request.name) else {
+            throw APIError.serverError(
+                statusCode: 400,
+                detail: "Nom de snapshot invalide : 2 à 40 caractères, commence par une lettre, lettres, chiffres, « - » et « _ » uniquement."
+            )
+        }
+        let key = "\(type.rawValue):\(vmid)"
+        var list = snapshots(forKey: key)
+        guard !list.contains(where: { $0.name == request.name }) else {
+            throw APIError.serverError(statusCode: 502, detail: "Le snapshot « \(request.name) » existe déjà.")
+        }
+        let now = Int(Date().timeIntervalSince1970)
+        list.insert(
+            GuestSnapshot(name: request.name, description: request.description, snaptime: now,
+                          vmstate: request.vmstate, parent: list.first?.name ?? ""),
+            at: 0
+        )
+        demoSnapshots[key] = list
+        let targetNode = resources[idx].node ?? "pve-node-01"
+        pveTasks.insert(
+            PveTaskItem(
+                upid: "UPID:\(targetNode):demo-snapshot-\(vmid)-\(now)",
+                type: type == .lxc ? "vzsnapshot" : "qmsnapshot",
+                vmid: "\(vmid)",
+                user: "demo@pve",
+                status: "OK",
+                starttime: now,
+                endtime: now + 2,
+                durationSec: 2
+            ),
+            at: 0
+        )
+    }
+
+    public func rollbackSnapshot(type: PveResourceType, vmid: Int, node: String?, name: String) throws {
+        guard let idx = demoGuestIndex(type: type, vmid: vmid, node: node) else {
+            throw APIError.serverError(statusCode: 404, detail: "Invité introuvable en mode démo.")
+        }
+        if resources[idx].isSelf {
+            throw APIError.serverError(
+                statusCode: 400,
+                detail: "Protection activée : impossible de restaurer le conteneur du panel (\(vmid)) depuis le panel."
+            )
+        }
+        guard snapshots(forKey: "\(type.rawValue):\(vmid)").contains(where: { $0.name == name }) else {
+            throw APIError.serverError(statusCode: 502, detail: "Snapshot « \(name) » introuvable.")
+        }
+        let now = Int(Date().timeIntervalSince1970)
+        let targetNode = resources[idx].node ?? "pve-node-01"
+        pveTasks.insert(
+            PveTaskItem(
+                upid: "UPID:\(targetNode):demo-rollback-\(vmid)-\(now)",
+                type: type == .lxc ? "vzrollback" : "qmrollback",
+                vmid: "\(vmid)",
+                user: "demo@pve",
+                status: "OK",
+                starttime: now,
+                endtime: now + 5,
+                durationSec: 5
             ),
             at: 0
         )
