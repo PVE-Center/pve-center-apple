@@ -12,7 +12,8 @@ Déploie PVE Center sur un appareil physique iPhone, iPad ou Apple TV.
 
 Options:
   -t, --team <TEAM_ID>     Identifiant d'équipe Apple Developer (ex: ABCDE12345).
-                           Si omis, Xcode doit déjà avoir un Team configuré dans Signing & Capabilities.
+                           Si omis : variable DEVELOPMENT_TEAM, sinon détection automatique
+                           depuis le certificat « Apple Development » du trousseau.
   -p, --platform <plat>    ios (défaut) ou tvos
   -d, --device <UDID>      Identifiant de l'appareil cible (auto-détecté s'il n'y en a qu'un)
   -l, --list               Lister les appareils physiques connectés et quitter
@@ -25,7 +26,7 @@ Exemples:
 EOF
 }
 
-TEAM_ID=""
+TEAM_ID="${DEVELOPMENT_TEAM:-}"
 TARGET_PLATFORM="ios"
 DEVICE_ID=""
 LIST_ONLY=0
@@ -77,6 +78,39 @@ else
     SDK="iphoneos"
     PRODUCT_DIR="Release-iphoneos"
     DEST="generic/platform=iOS"
+fi
+
+# Le projet est publié sans DEVELOPMENT_TEAM (anonymisé) : on retrouve l'équipe à partir
+# des certificats « Apple Development » du trousseau (champ OU du sujet = Team ID).
+detect_team_ids() {
+    local tmpdir pem
+    tmpdir="$(mktemp -d)"
+    security find-certificate -a -c "Apple Development" -p 2>/dev/null \
+        | awk -v dir="$tmpdir" '/BEGIN CERTIFICATE/{n++} n{print > (dir "/cert" n ".pem")}'
+    for pem in "$tmpdir"/cert*.pem; do
+        [[ -f "$pem" ]] || continue
+        openssl x509 -in "$pem" -noout -subject 2>/dev/null
+    done | grep -oE 'OU ?= ?[A-Z0-9]{10}' | sed -E 's/OU ?= ?//' | sort -u
+    rm -rf "$tmpdir"
+}
+
+if [[ -z "$TEAM_ID" ]]; then
+    DETECTED_TEAMS="$(detect_team_ids || true)"
+    TEAM_COUNT="$(printf '%s\n' "$DETECTED_TEAMS" | grep -c . || true)"
+    if [[ "$TEAM_COUNT" -eq 1 ]]; then
+        TEAM_ID="$DETECTED_TEAMS"
+        echo "Équipe Apple Developer détectée automatiquement : $TEAM_ID"
+    elif [[ "$TEAM_COUNT" -gt 1 ]]; then
+        echo "Plusieurs équipes Apple Developer trouvées dans le trousseau :" >&2
+        printf '  %s\n' $DETECTED_TEAMS >&2
+        echo "Relancez avec -t <TEAM_ID> (ou DEVELOPMENT_TEAM=<TEAM_ID>)." >&2
+        exit 1
+    else
+        echo "Aucun certificat « Apple Development » trouvé dans le trousseau." >&2
+        echo "Ouvrez Xcode > Settings > Accounts, connectez votre identifiant Apple, puis relancez" >&2
+        echo "(ou passez -t <TEAM_ID>)." >&2
+        exit 1
+    fi
 fi
 
 DERIVED_DATA="build/device-${TARGET_PLATFORM}-dd"

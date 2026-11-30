@@ -178,7 +178,7 @@ plutil -lint PVECenter/Resources/Info.plist
 ./scripts/deploy-device.sh --list
 
 # Compiler en Release et installer sur iPhone / iPad
-./scripts/deploy-device.sh -t <VOTRE_TEAM_ID> -p ios
+./scripts/deploy-device.sh -p ios   # équipe détectée depuis le trousseau ; -t <VOTRE_TEAM_ID> pour forcer
 
 # Compiler en Release et installer sur Apple TV
 ./scripts/deploy-device.sh -t <VOTRE_TEAM_ID> -p tvos -d <UDID_APPLE_TV>
