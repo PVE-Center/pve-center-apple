@@ -151,6 +151,9 @@ public struct ServicesTabView: View {
         .refreshable {
             await viewModel.refreshAll(silent: false)
         }
+        .navigationDestination(for: GuestRoute.self) { route in
+            GuestDetailView(viewModel: viewModel, route: route)
+        }
         #endif
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: filter)
@@ -398,6 +401,12 @@ public struct ServicesTabView: View {
                     metricsBadgeStrip(metrics)
                 }
 
+                #if !os(tvOS)
+                if let vmid = service.guestVmid, vmid > 0 {
+                    guestLinkRow(vmid: vmid, type: service.guestType, node: service.guestNode)
+                }
+                #endif
+
                 if let test = latestTest {
                     HStack(spacing: 6) {
                         Image(systemName: test.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -617,6 +626,12 @@ public struct ServicesTabView: View {
                     widgetStrip(for: widgetKey)
                 }
 
+                #if !os(tvOS)
+                if let vmid = service.guestVmid, vmid > 0 {
+                    guestLinkRow(vmid: vmid, type: service.guestType, node: service.guestNode)
+                }
+                #endif
+
                 #if os(tvOS)
                 if !service.url.isEmpty {
                     Label(service.url, systemImage: "network")
@@ -732,6 +747,53 @@ public struct ServicesTabView: View {
     }
 
     // MARK: - Subcomponents & Helpers
+
+    #if !os(tvOS)
+    /// Lien vers le LXC/VM qui héberge le service : ouvre la fiche invité (redémarrage, console, snapshots).
+    private func guestLinkRow(vmid: Int, type: String?, node: String?) -> some View {
+        let resolvedType: PveResourceType = type == "qemu" ? .qemu : .lxc
+        let guest = viewModel.pveOverview?.resources.first {
+            $0.vmid == vmid && $0.type == resolvedType && ((node ?? "").isEmpty || ($0.node ?? "") == node)
+        } ?? viewModel.pveOverview?.resources.first { $0.vmid == vmid && $0.type == resolvedType }
+        let route = GuestRoute(
+            node: guest?.node ?? node ?? "",
+            type: resolvedType,
+            vmid: vmid,
+            name: guest?.name ?? "\(resolvedType.badgeLabel) \(vmid)"
+        )
+        return NavigationLink(value: route) {
+            HStack(spacing: 8) {
+                Image(systemName: resolvedType == .lxc ? "shippingbox.fill" : "desktopcomputer")
+                    .foregroundStyle(DesignTokens.accent(accentTheme, colorScheme))
+                Text("\(resolvedType.badgeLabel) \(vmid)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(DesignTokens.secondaryText(colorScheme))
+                Text(guest?.name ?? "introuvable")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DesignTokens.primaryText(colorScheme))
+                    .lineLimit(1)
+                Circle()
+                    .fill(guest.map { $0.isRunning ? DesignTokens.nominal(colorScheme) : DesignTokens.critical(colorScheme) }
+                          ?? DesignTokens.secondaryText(colorScheme))
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.secondaryText(colorScheme))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                DesignTokens.surfaceElevated(theme: accentTheme, colorScheme),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Hébergé sur \(route.name), ouvrir la fiche")
+    }
+    #endif
 
     private func protocolBadge(_ label: String, symbol: String?) -> some View {
         let teal = DesignTokens.accent(accentTheme, colorScheme)

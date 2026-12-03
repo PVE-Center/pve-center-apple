@@ -570,9 +570,7 @@ public struct ContentView: View {
 
     private var compactTabBinding: Binding<AppTab> {
         Binding(
-            get: {
-                viewModel.selectedTab == .services ? .overview : viewModel.selectedTab
-            },
+            get: { viewModel.selectedTab },
             set: { newValue in
                 viewModel.selectedTab = newValue
             }
@@ -610,7 +608,11 @@ public struct ContentView: View {
     private func activeTabContent(for tab: AppTab) -> some View {
         switch tab {
         case .overview:
+            #if os(tvOS)
             OverviewTabView(viewModel: viewModel)
+            #else
+            HomeDashboardView(viewModel: viewModel)
+            #endif
         case .proxmox:
             ProxmoxTabView(viewModel: viewModel)
         case .storage:

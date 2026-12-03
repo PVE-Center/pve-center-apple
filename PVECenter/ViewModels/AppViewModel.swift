@@ -59,6 +59,8 @@ public final class AppViewModel {
     public var user: AuthUser?
     public var pveOverview: PveOverview?
     public var selectedClusterNode: String?
+    public var nodeRRD: NodeRRDResponse?
+    public var nodeRRDTimeframe: RRDTimeframe = .day
     public var latestTelemetrySnapshot: TelemetryWidgetSnapshot?
     public var categories: [ServiceCategory] = []
     public var widgets: WidgetsMap?
@@ -1411,6 +1413,96 @@ public final class AppViewModel {
             await refreshAll(silent: true)
         } catch {
             showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Historique RRD, fiche invité & snapshots
+
+    public func refreshNodeRRD(timeframe: RRDTimeframe? = nil) async {
+        guard isDemoMode || !serverBaseURL.isEmpty else { return }
+        if let timeframe { nodeRRDTimeframe = timeframe }
+        let requestedFrame = nodeRRDTimeframe
+        do {
+            let response = try await apiClient.fetchNodeRRD(
+                baseURL: serverBaseURL,
+                demoMode: isDemoMode,
+                node: selectedClusterNode,
+                timeframe: requestedFrame
+            )
+            if requestedFrame == nodeRRDTimeframe {
+                nodeRRD = response
+            }
+        } catch {
+            // Historique facultatif : l'écran affiche simplement des tuiles sans courbe.
+            nodeRRD = nil
+        }
+    }
+
+    public func executePveAction(route: GuestRoute, action: PveAction) async {
+        do {
+            try await apiClient.performPveAction(
+                baseURL: serverBaseURL,
+                demoMode: isDemoMode,
+                type: route.type,
+                vmid: route.vmid,
+                action: action,
+                node: route.node.isEmpty ? nil : route.node
+            )
+            hapticSuccessTrigger += 1
+            showToast("Commande « \(action.shortLabel) » envoyée à \(route.name).", isError: false)
+            await refreshAll(silent: true)
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    public func loadGuestDetail(route: GuestRoute, timeframe: RRDTimeframe) async throws -> GuestDetail {
+        try await apiClient.fetchGuestDetail(
+            baseURL: serverBaseURL,
+            demoMode: isDemoMode,
+            type: route.type,
+            vmid: route.vmid,
+            node: route.node.isEmpty ? nil : route.node,
+            timeframe: timeframe
+        )
+    }
+
+    public func createSnapshot(route: GuestRoute, request: SnapshotCreateRequest) async -> Bool {
+        do {
+            try await apiClient.createSnapshot(
+                baseURL: serverBaseURL,
+                demoMode: isDemoMode,
+                type: route.type,
+                vmid: route.vmid,
+                node: route.node.isEmpty ? nil : route.node,
+                request: request
+            )
+            hapticSuccessTrigger += 1
+            showToast("Snapshot « \(request.name) » demandé pour \(route.name).", isError: false)
+            return true
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
+    public func rollbackSnapshot(route: GuestRoute, name: String) async -> Bool {
+        do {
+            try await apiClient.rollbackSnapshot(
+                baseURL: serverBaseURL,
+                demoMode: isDemoMode,
+                type: route.type,
+                vmid: route.vmid,
+                node: route.node.isEmpty ? nil : route.node,
+                name: name
+            )
+            hapticSuccessTrigger += 1
+            showToast("Restauration de \(route.name) sur « \(name) » lancée.", isError: false)
+            await refreshAll(silent: true)
+            return true
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+            return false
         }
     }
 

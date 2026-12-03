@@ -43,6 +43,10 @@
 		A10000220000000000000001 /* CategoryServiceEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000230000000000000001 /* CategoryServiceEditorSheet.swift */; };
 		A10000230000000000000001 /* WidgetSnapshotViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000240000000000000001 /* WidgetSnapshotViews.swift */; };
 		A10000240000000000000001 /* UpdatesTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000250000000000000001 /* UpdatesTabView.swift */; };
+		A10000250000000000000001 /* GuestDetailModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000260000000000000001 /* GuestDetailModels.swift */; };
+		A10000260000000000000001 /* HomeDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000270000000000000001 /* HomeDashboardView.swift */; };
+		A10000270000000000000001 /* GuestDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000280000000000000001 /* GuestDetailView.swift */; };
+		A10000280000000000000001 /* ServiceCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000290000000000000001 /* ServiceCatalog.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -84,6 +88,10 @@
 		B10000230000000000000001 /* CategoryServiceEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryServiceEditorSheet.swift; sourceTree = "<group>"; };
 		B10000240000000000000001 /* WidgetSnapshotViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotViews.swift; sourceTree = "<group>"; };
 		B10000250000000000000001 /* UpdatesTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdatesTabView.swift; sourceTree = "<group>"; };
+		B10000260000000000000001 /* GuestDetailModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuestDetailModels.swift; sourceTree = "<group>"; };
+		B10000270000000000000001 /* HomeDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDashboardView.swift; sourceTree = "<group>"; };
+		B10000280000000000000001 /* GuestDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuestDetailView.swift; sourceTree = "<group>"; };
+		B10000290000000000000001 /* ServiceCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceCatalog.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -132,6 +140,8 @@
 			children = (
 				B10000030000000000000001 /* DomainModels.swift */,
 				B10000160000000000000001 /* SwiftDataModels.swift */,
+				B10000260000000000000001 /* GuestDetailModels.swift */,
+				B10000290000000000000001 /* ServiceCatalog.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -190,6 +200,7 @@
 			isa = PBXGroup;
 			children = (
 				B100000A0000000000000001 /* OverviewTabView.swift */,
+				B10000270000000000000001 /* HomeDashboardView.swift */,
 			);
 			path = Overview;
 			sourceTree = "<group>";
@@ -198,6 +209,7 @@
 			isa = PBXGroup;
 			children = (
 				B100000B0000000000000001 /* ProxmoxTabView.swift */,
+				B10000280000000000000001 /* GuestDetailView.swift */,
 			);
 			path = Proxmox;
 			sourceTree = "<group>";
@@ -377,6 +389,10 @@
 				A10000220000000000000001 /* CategoryServiceEditorSheet.swift in Sources */,
 				A10000230000000000000001 /* WidgetSnapshotViews.swift in Sources */,
 				A10000240000000000000001 /* UpdatesTabView.swift in Sources */,
+				A10000270000000000000001 /* GuestDetailView.swift in Sources */,
+				A10000260000000000000001 /* HomeDashboardView.swift in Sources */,
+				A10000250000000000000001 /* GuestDetailModels.swift in Sources */,
+				A10000280000000000000001 /* ServiceCatalog.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -52,6 +52,7 @@ public struct CategoryServiceEditorSheet: View {
     @State private var url: String
     @State private var pingUrl: String
     @State private var widget: String
+    @State private var guestKey: String
 
     @State private var isTesting: Bool = false
     @State private var testResult: CategoryServiceTestResponse?
@@ -69,6 +70,11 @@ public struct CategoryServiceEditorSheet: View {
         _url = State(initialValue: draft.service.url)
         _pingUrl = State(initialValue: draft.service.pingUrl ?? "")
         _widget = State(initialValue: draft.service.widget ?? "")
+        _guestKey = State(initialValue: CustomServiceEditorSheet.guestKey(
+            vmid: draft.service.guestVmid,
+            type: draft.service.guestType,
+            node: draft.service.guestNode
+        ))
     }
 
     private var canSubmit: Bool {
@@ -213,6 +219,20 @@ public struct CategoryServiceEditorSheet: View {
 
                 Section("Liens & Supervision") {
                     linksFields
+                }
+
+                Section {
+                    Picker("Hébergé sur", selection: $guestKey) {
+                        Text("Aucun lien").tag("")
+                        ForEach((viewModel.pveOverview?.resources ?? []).sorted { $0.vmid < $1.vmid }) { guest in
+                            Text("\(guest.type.badgeLabel) \(guest.vmid) · \(guest.name)")
+                                .tag(CustomServiceEditorSheet.guestKey(vmid: guest.vmid, type: guest.type.rawValue, node: guest.node))
+                        }
+                    }
+                } header: {
+                    Text("LXC / VM Proxmox")
+                } footer: {
+                    Text("Redémarrage, console et fiche de l’invité depuis la carte du service.")
                 }
 
                 Section("Test de joignabilité") {
@@ -369,7 +389,10 @@ public struct CategoryServiceEditorSheet: View {
             pingUrl: pingUrl.trimmingCharacters(in: .whitespacesAndNewlines),
             icon: icon.trimmingCharacters(in: .whitespacesAndNewlines),
             widget: widget.trimmingCharacters(in: .whitespacesAndNewlines),
-            category: category.trimmingCharacters(in: .whitespacesAndNewlines)
+            category: category.trimmingCharacters(in: .whitespacesAndNewlines),
+            guestVmid: CustomServiceEditorSheet.parseGuestKey(guestKey).vmid,
+            guestType: CustomServiceEditorSheet.parseGuestKey(guestKey).type,
+            guestNode: CustomServiceEditorSheet.parseGuestKey(guestKey).node
         )
         let ok = await viewModel.updateCategoryService(id: draft.service.id, payload: payload)
         if ok {

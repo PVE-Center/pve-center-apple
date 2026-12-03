@@ -178,7 +178,7 @@ plutil -lint PVECenter/Resources/Info.plist
 ./scripts/deploy-device.sh --list
 
 # Build Release & install on physical iPhone / iPad
-./scripts/deploy-device.sh -t <YOUR_TEAM_ID> -p ios
+./scripts/deploy-device.sh -p ios   # team auto-detected from the keychain; -t <YOUR_TEAM_ID> to override
 
 # Build Release & install on physical Apple TV
 ./scripts/deploy-device.sh -t <YOUR_TEAM_ID> -p tvos -d <APPLE_TV_UDID>

@@ -45,6 +45,17 @@ public enum ServiceSymbolCatalog: Sendable {
         case "wifi": return "wifi"
         case "globe": return "globe"
         case "network": return "network"
+        case "play": return "play.circle.fill"
+        case "layoutgrid": return "square.grid.2x2.fill"
+        case "activity": return "waveform.path.ecg"
+        case "harddrive": return "internaldrive.fill"
+        case "cloud": return "cloud.fill"
+        case "lock": return "lock.fill"
+        case "cpu": return "cpu"
+        case "webhook": return "tray.and.arrow.down.fill"
+        case "radar": return "dot.radiowaves.left.and.right"
+        case "router": return "wifi.router.fill"
+        case "gamepad2": return "gamecontroller.fill"
         default: return trimmed
         }
     }
@@ -113,6 +124,12 @@ public struct CustomServiceEditorSheet: View {
     @State private var testResult: CustomServiceTestResult?
     @State private var isSaving: Bool = false
 
+    @State private var guestKey: String
+    @State private var showCatalog: Bool
+    @State private var catalogQuery: String = ""
+    @State private var selectedTemplate: ServiceTemplate?
+    @State private var address: String = ""
+
     private let categorySuggestions = [
         "Services",
         "Médias & Streaming",
@@ -148,6 +165,23 @@ public struct CustomServiceEditorSheet: View {
         _alertEnabled = State(initialValue: existingService?.alertPolicy.enabled ?? true)
         _consecutiveFailures = State(initialValue: existingService?.alertPolicy.consecutiveFailures ?? 3)
         _cooldownSeconds = State(initialValue: existingService?.alertPolicy.cooldownSeconds ?? 300)
+        _guestKey = State(initialValue: Self.guestKey(
+            vmid: existingService?.guestVmid,
+            type: existingService?.guestType,
+            node: existingService?.guestNode
+        ))
+        _showCatalog = State(initialValue: existingService == nil)
+    }
+
+    static func guestKey(vmid: Int?, type: String?, node: String?) -> String {
+        guard let vmid, vmid > 0 else { return "" }
+        return "\(node ?? "")|\(type == "qemu" ? "qemu" : "lxc")|\(vmid)"
+    }
+
+    static func parseGuestKey(_ key: String) -> (vmid: Int, type: String?, node: String?) {
+        let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, let vmid = Int(parts[2]), vmid > 0 else { return (0, nil, nil) }
+        return (vmid, parts[1], parts[0])
     }
 
     private var isEditing: Bool { existingService != nil }
@@ -262,7 +296,163 @@ public struct CustomServiceEditorSheet: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             #else
+            if showCatalog && !isEditing {
+                catalogList
+            } else {
+                editorForm
+            }
+            #endif
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, idealWidth: 620, minHeight: 620)
+        #endif
+    }
+
+    #if !os(tvOS)
+    private var catalogSections: [(String, [ServiceTemplate])] {
+        let results = ServiceCatalog.search(catalogQuery, category: nil)
+        return ServiceCatalog.categories.compactMap { category in
+            let items = results.filter { $0.category == category }
+            return items.isEmpty ? nil : (category, items)
+        }
+    }
+
+    private var catalogList: some View {
+        List {
+            Section {
+                Button {
+                    applyTemplate(nil)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Service personnalisé").foregroundStyle(.primary)
+                            Text("HTTP, TCP, ping, JSON ou webhook, à configurer soi-même")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "plus.circle.fill")
+                    }
+                }
+            }
+            ForEach(catalogSections, id: \.0) { section in
+                Section(section.0) {
+                    ForEach(section.1) { template in
+                        Button {
+                            applyTemplate(template)
+                        } label: {
+                            HStack(spacing: 12) {
+                                ServiceIconView(
+                                    icon: template.icon,
+                                    serviceId: template.id,
+                                    serviceName: template.name,
+                                    size: 32
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(template.name).foregroundStyle(.primary)
+                                    Text(template.summary)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text(template.port.map { ":\($0)" } ?? (template.`protocol` == .icmpPing ? "ping" : "push"))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .searchable(text: $catalogQuery, prompt: "Jellyfin, Immich, AdGuard, PostgreSQL…")
+        .navigationTitle("Ajouter un service")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Annuler") { dismiss() }
+            }
+        }
+    }
+
+    private func applyTemplate(_ template: ServiceTemplate?) {
+        selectedTemplate = template
+        if let template {
+            name = template.name
+            description = template.summary
+            category = template.category
+            icon = template.icon
+            selectedProtocol = template.`protocol`
+            portText = template.port.map(String.init) ?? ""
+            expectedStatus = template.expectedStatus
+            jsonMetricPath = template.jsonMetricPath
+            authType = .none
+            verifySsl = false
+            url = ""
+            healthUrl = ""
+            host = ""
+            address = ""
+        }
+        withAnimation { showCatalog = false }
+    }
+
+    private func applyAddress(_ value: String) {
+        address = value
+        guard let template = selectedTemplate else { return }
+        host = ServiceTemplate.bareHost(value)
+        if let urls = template.urls(for: value) {
+            url = urls.url
+            healthUrl = urls.healthURL
+        }
+    }
+
+    private var guestOptions: [PveResource] {
+        (viewModel.pveOverview?.resources ?? []).sorted { $0.vmid < $1.vmid }
+    }
+
+    private var guestPickerSection: some View {
+        Section {
+            Picker("Hébergé sur", selection: $guestKey) {
+                Text("Aucun lien").tag("")
+                if !guestKey.isEmpty && !guestOptions.contains(where: { Self.guestKey(vmid: $0.vmid, type: $0.type.rawValue, node: $0.node) == guestKey }) {
+                    Text("Invité lié (introuvable)").tag(guestKey)
+                }
+                ForEach(guestOptions) { guest in
+                    Text("\(guest.type.badgeLabel) \(guest.vmid) · \(guest.name)")
+                        .tag(Self.guestKey(vmid: guest.vmid, type: guest.type.rawValue, node: guest.node))
+                }
+            }
+        } header: {
+            Text("LXC / VM Proxmox")
+        } footer: {
+            Text("Permet de redémarrer, ouvrir la console ou la fiche de l’invité depuis la carte du service.")
+        }
+    }
+
+    private var editorForm: some View {
             Form {
+                if let template = selectedTemplate, template.`protocol` != .webhookIngest {
+                    Section {
+                        TextField("192.168.1.50 ou jellyfin.lan", text: Binding(get: { address }, set: { applyAddress($0) }))
+                            .font(.body.monospaced())
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            #endif
+                            .autocorrectionDisabled()
+                    } header: {
+                        Text("Adresse de \(template.name)")
+                    } footer: {
+                        Text(template.isURLBased
+                             ? "Sonde : \(template.scheme)://…\(template.port.map { ":\($0)" } ?? "")\(template.healthPath)\(template.tokenHint.isEmpty ? "" : " — \(template.tokenHint)")"
+                             : (template.`protocol` == .tcpPort ? "Port \(template.port ?? 0) vérifié par connexion TCP." : "La machine est surveillée par ping."))
+                    }
+                }
+                guestPickerSection
                 Section("Identité") { identityFields }
                 iconPickerSection
                 Section("Protocole & Cible") { protocolTargetFields }
@@ -279,7 +469,11 @@ public struct CustomServiceEditorSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Annuler") { dismiss() }
+                    if isEditing {
+                        Button("Annuler") { dismiss() }
+                    } else {
+                        Button("Catalogue") { withAnimation { showCatalog = true } }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "Enregistrement…" : (isEditing ? "Enregistrer" : "Ajouter")) {
@@ -288,12 +482,8 @@ public struct CustomServiceEditorSheet: View {
                     .disabled(!canSubmit || isSaving)
                 }
             }
-            #endif
-        }
-        #if os(macOS)
-        .frame(minWidth: 560, idealWidth: 620, minHeight: 620)
-        #endif
     }
+    #endif
 
     private var supportsAuth: Bool {
         switch selectedProtocol {
@@ -621,7 +811,10 @@ public struct CustomServiceEditorSheet: View {
                 consecutiveFailures: consecutiveFailures,
                 cooldownSeconds: cooldownSeconds
             ),
-            authTokenSet: existingService?.authTokenSet
+            authTokenSet: existingService?.authTokenSet,
+            guestVmid: Self.parseGuestKey(guestKey).vmid,
+            guestType: Self.parseGuestKey(guestKey).type,
+            guestNode: Self.parseGuestKey(guestKey).node
         )
     }
 

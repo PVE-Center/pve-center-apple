@@ -29,8 +29,8 @@ public enum AppTab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .overview: "Poste"
-        case .proxmox: "Machines"
+        case .overview: "Accueil"
+        case .proxmox: "Invités"
         case .storage: "Stockage"
         case .services: "Services"
         case .operations: "Activité"
@@ -64,8 +64,9 @@ public enum AppTab: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// 5 onglets maximum en largeur compacte iPhone pour éviter le repli "Plus" (`tab-bars.md`).
+    /// iPhone : 4 onglets visibles dans la barre Liquid Glass, le reste dans « Plus ».
     public static var compactTabs: [AppTab] {
-        [.overview, .proxmox, .storage, .operations, .users]
+        [.overview, .proxmox, .services, .operations, .storage, .users]
     }
 }
 
@@ -475,6 +476,10 @@ public struct ServiceItem: Codable, Sendable, Equatable, Identifiable {
     public let protocolType: String?
     public let metrics: [String: JSONValue]?
     public let isCustom: Bool?
+    /// LXC/VM Proxmox hébergeant le service (0 ou nil : aucun lien).
+    public let guestVmid: Int?
+    public let guestType: String?
+    public let guestNode: String?
 
     public init(
         id: String,
@@ -489,8 +494,14 @@ public struct ServiceItem: Codable, Sendable, Equatable, Identifiable {
         statusCode: Int? = nil,
         protocolType: String? = nil,
         metrics: [String: JSONValue]? = nil,
-        isCustom: Bool? = nil
+        isCustom: Bool? = nil,
+        guestVmid: Int? = nil,
+        guestType: String? = nil,
+        guestNode: String? = nil
     ) {
+        self.guestVmid = guestVmid
+        self.guestType = guestType
+        self.guestNode = guestNode
         self.id = id
         self.name = name
         self.description = description
@@ -531,6 +542,10 @@ public struct CategoryServiceUpdateRequest: Codable, Sendable, Equatable {
     public var icon: String?
     public var widget: String?
     public var category: String?
+    /// 0 retire le lien vers le LXC/VM (les valeurs nil ne sont pas envoyées).
+    public var guestVmid: Int?
+    public var guestType: String?
+    public var guestNode: String?
 
     public init(
         name: String? = nil,
@@ -539,8 +554,14 @@ public struct CategoryServiceUpdateRequest: Codable, Sendable, Equatable {
         pingUrl: String? = nil,
         icon: String? = nil,
         widget: String? = nil,
-        category: String? = nil
+        category: String? = nil,
+        guestVmid: Int? = nil,
+        guestType: String? = nil,
+        guestNode: String? = nil
     ) {
+        self.guestVmid = guestVmid
+        self.guestType = guestType
+        self.guestNode = guestNode
         self.name = name
         self.description = description
         self.url = url
@@ -1755,6 +1776,10 @@ public struct CustomServiceConfig: Codable, Sendable, Equatable, Identifiable {
     public var lastAlertAt: String?
     public var mutedUntil: String?
     public var lastError: String?
+    /// LXC/VM Proxmox hébergeant le service (0 à l'envoi : retirer le lien).
+    public var guestVmid: Int?
+    public var guestType: String?
+    public var guestNode: String?
 
     public var serviceProtocol: CustomServiceProtocol {
         get { `protocol` }
@@ -1805,8 +1830,14 @@ public struct CustomServiceConfig: Codable, Sendable, Equatable, Identifiable {
         lastTransitionAt: String? = nil,
         lastAlertAt: String? = nil,
         mutedUntil: String? = nil,
-        lastError: String? = nil
+        lastError: String? = nil,
+        guestVmid: Int? = nil,
+        guestType: String? = nil,
+        guestNode: String? = nil
     ) {
+        self.guestVmid = guestVmid
+        self.guestType = guestType
+        self.guestNode = guestNode
         self.id = id
         self.name = name
         self.description = description
@@ -1854,6 +1885,7 @@ public struct CustomServiceConfig: Codable, Sendable, Equatable, Identifiable {
         case order, enabled, alertPolicy
         case status, online, latencyMs, httpStatus, statusCode, message, metrics
         case consecutiveFailures, lastCheckAt, lastTransitionAt, lastAlertAt, mutedUntil, lastError
+        case guestVmid, guestType, guestNode
     }
 
     public init(from decoder: Decoder) throws {
@@ -1896,6 +1928,9 @@ public struct CustomServiceConfig: Codable, Sendable, Equatable, Identifiable {
         self.lastAlertAt = try container.decodeIfPresent(String.self, forKey: .lastAlertAt)
         self.mutedUntil = try container.decodeIfPresent(String.self, forKey: .mutedUntil)
         self.lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
+        self.guestVmid = try container.decodeIfPresent(Int.self, forKey: .guestVmid)
+        self.guestType = try container.decodeIfPresent(String.self, forKey: .guestType)
+        self.guestNode = try container.decodeIfPresent(String.self, forKey: .guestNode)
     }
 }
 
